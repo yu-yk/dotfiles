@@ -1,7 +1,7 @@
 # PATH（順序與 zsh 相同，排在前面的優先；fish_add_path 會自動略過不存在的目錄）
 fish_add_path -g ~/.local/bin /opt/homebrew/opt/curl/bin \
     /opt/homebrew/bin /usr/local/bin
-fish_add_path -g -a ~/go/bin
+fish_add_path -g -a /usr/local/go/bin ~/go/bin
 
 # gcloud（Mac 透過 brew cask 安裝；GCP VM 已內建於 /usr/bin）
 set -l gcloud_inc /opt/homebrew/Caskroom/google-cloud-sdk/latest/google-cloud-sdk/path.fish.inc
