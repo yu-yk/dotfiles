@@ -40,6 +40,70 @@ install_macos() {
   brew bundle --file "$DOTFILES/Brewfile"
 }
 
+# Linux：將 Go 官方 tarball 安裝至 /usr/local/go；已是最新穩定版時略過
+install_go_linux() {
+  local sudo="" arch release version file sha tmp
+  [ "$(id -u)" -ne 0 ] && sudo="sudo"
+  case "$(uname -m)" in
+    x86_64) arch=amd64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) die "Go 不支援自動安裝的架構：$(uname -m)" ;;
+  esac
+
+  release="$(curl -fsSL 'https://go.dev/dl/?mode=json' | jq -r --arg arch "$arch" '
+    .[0].files[] | select(.os == "linux" and .arch == $arch and .kind == "archive")
+    | "\(.version) \(.filename) \(.sha256)"')"
+  read -r version file sha <<<"$release"
+  [ -n "$sha" ] || die "無法取得 Go 最新版本資訊"
+
+  if [ "$(head -n 1 /usr/local/go/VERSION 2>/dev/null)" = "$version" ]; then
+    log "Go 已是最新版本（$version）"
+  else
+    log "安裝 $version 至 /usr/local/go"
+    tmp="$(mktemp -d)"
+    curl -fsSL -o "$tmp/$file" "https://go.dev/dl/$file"
+    echo "$sha  $tmp/$file" | sha256sum -c --quiet - || die "Go checksum 不符"
+    # 官方要求先移除舊版，不可直接覆蓋解壓
+    $sudo rm -rf /usr/local/go
+    $sudo tar -C /usr/local -xzf "$tmp/$file"
+    rm -rf "$tmp"
+  fi
+
+  # 必須置於 ~/.profile 最前：其後載入的 .bashrc 會 exec fish。
+  # 經 SSH 連線的編輯器透過 login bash 取得 PATH，不會讀取 config.fish
+  if ! grep -qF '/usr/local/go/bin' "$HOME/.profile" 2>/dev/null; then
+    log "於 ~/.profile 加入 Go 的 PATH"
+    tmp="$(mktemp)"
+    {
+      echo '# Go（須置於載入 .bashrc 之前，因為 .bashrc 會 exec fish）'
+      echo 'export PATH=$PATH:/usr/local/go/bin:$HOME/go/bin'
+      echo
+      if [ -f "$HOME/.profile" ]; then cat "$HOME/.profile"; fi
+    } >"$tmp"
+    cat "$tmp" >"$HOME/.profile"
+    rm -f "$tmp"
+  fi
+  export PATH="/usr/local/go/bin:$PATH"
+}
+
+install_gopls() {
+  log "安裝 gopls"
+  go install golang.org/x/tools/gopls@latest
+}
+
+# macOS 及 Linux 均使用官方 rustup；rustup 會自行設定 bash 及 fish 的 PATH
+install_rust() {
+  export PATH="$HOME/.cargo/bin:$PATH"
+  if command -v rustup >/dev/null; then
+    log "更新 Rust"
+    rustup update stable
+  else
+    log "以 rustup 安裝 Rust"
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+  fi
+  rustup component add rust-analyzer
+}
+
 install_linux() {
   command -v apt-get >/dev/null || die "Linux 僅支援 Debian/Ubuntu（apt）"
 
@@ -49,7 +113,7 @@ install_linux() {
   log "以 apt 安裝工具"
   $sudo apt-get update -qq
   $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-    ca-certificates fish fzf git curl wget vim jq ripgrep fd-find >/dev/null
+    ca-certificates fish fzf git curl wget vim jq ripgrep fd-find build-essential >/dev/null
 
   mkdir -p "$BIN_DIR"
   # Debian/Ubuntu 的 fd 指令名稱為 fdfind
@@ -72,6 +136,8 @@ fi
 # <<< dotfiles: exec fish <<<
 EOF
   fi
+
+  install_go_linux
 }
 
 case "$(uname -s)" in
@@ -79,6 +145,9 @@ case "$(uname -s)" in
   Linux) install_linux ;;
   *) die "不支援的作業系統：$(uname -s)" ;;
 esac
+
+install_gopls
+install_rust
 
 link fish/config.fish "$HOME/.config/fish/config.fish"
 link git/.gitconfig "$HOME/.gitconfig"
